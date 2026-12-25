@@ -21,3 +21,7 @@ gtest_discover_tests(dn_tests)
 add_test(NAME App.Help COMMAND divyanetra --help)
 add_test(NAME App.RejectsUnknownOption COMMAND divyanetra --bogus)
 set_tests_properties(App.RejectsUnknownOption PROPERTIES WILL_FAIL TRUE)
+add_test(NAME App.OverrideAndReportJson
+  COMMAND divyanetra --override "${PROJECT_SOURCE_DIR}/config/settings.laptop.json"
+                     --db "${CMAKE_CURRENT_BINARY_DIR}/smoke_events.db"
+                     --report-json "${CMAKE_CURRENT_BINARY_DIR}/smoke_report.json")
