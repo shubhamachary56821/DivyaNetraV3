@@ -1,0 +1,16 @@
+{
+  "cameras": {
+    "camera_a": {
+      "device_index": 0,
+      "width": 640,
+      "height": 480,
+      "fps": 15
+    },
+    "camera_b": {
+      "device_index": 0,
+      "width": 640,
+      "height": 480,
+      "fps": 15
+    }
+  }
+}

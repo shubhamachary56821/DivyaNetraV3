@@ -5,6 +5,13 @@ add_executable(dn_tests
   test_logger.cpp
   test_config.cpp
   test_environment.cpp
+  test_camera.cpp
+  test_perception.cpp
+  test_event_store.cpp
+  test_mode_controller.cpp
+  test_report.cpp
+  test_alerts.cpp
+  test_voice.cpp
 )
 target_link_libraries(dn_tests PRIVATE dn_core GTest::gtest_main)
 target_compile_definitions(dn_tests
