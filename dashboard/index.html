@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DivyaNetra V2</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div><h1>DIVYANETRA <span>V2</span></h1><p id="profile">LINKING...</p></div>
+    <nav><button id="tab-vision" class="on">Vision</button><button id="tab-system">System</button></nav>
+    <div class="clock"><b id="clock">--:--:--</b><p id="uptime"></p></div>
+  </header>
+
+  <main id="view-vision">
+    <div class="col">
+      <section><h2>Modules</h2>
+        <div class="toggles">
+          <button data-toggle="faces">Face tracking</button>
+          <button data-toggle="recognise">Recognition</button>
+          <button data-toggle="objects">Object detection</button>
+        </div>
+        <p id="perf" class="note">All modules off</p>
+      </section>
+      <section><h2>Register person</h2>
+        <form id="enroll">
+          <input id="p-name" placeholder="Full name" maxlength="40" required autocomplete="off">
+          <input id="p-code" placeholder="Roll or staff ID" maxlength="24" required autocomplete="off">
+          <select id="p-role"><option value="student">Student</option><option value="faculty">Faculty</option></select>
+          <label><input type="checkbox" id="p-consent"> This person agrees to have their face data stored on this computer</label>
+          <div class="row"><button type="submit">Register</button><button type="button" id="p-cancel">Cancel</button></div>
+        </form>
+        <p id="enroll-msg" class="note"></p>
+      </section>
+    </div>
+    <div class="col">
+      <section class="view"><h2>Optical feed <em id="cam-status">Camera off</em></h2>
+        <div class="screen"><img id="feed" alt="" hidden><div class="reticle"></div><p id="cam-idle">FEED OFFLINE</p></div>
+        <button id="btn-camera">Start camera</button>
+      </section>
+      <section><h2>Activity log</h2><dl id="activity"></dl></section>
+    </div>
+    <div class="col">
+      <section><h2>In view now</h2><dl id="present"></dl></section>
+      <section><h2>Objects</h2><dl id="objects"></dl></section>
+      <section><h2>Registered <em id="people-count"></em></h2><ul id="people"></ul>
+        <button id="btn-export">Export attendance</button>
+        <p id="export-msg" class="note"></p>
+      </section>
+    </div>
+  </main>
+  <main id="view-system" hidden>
+    <div class="col">
+      <section><h2>Core load</h2>
+        <div class="gauges">
+          <div class="gauge" id="g-cpu"><b>--</b><small>CPU</small></div>
+          <div class="gauge" id="g-ram"><b>--</b><small>RAM</small></div>
+          <div class="gauge" id="g-disk"><b>--</b><small>DISK</small></div>
+          <div class="gauge" id="g-gpu"><b>--</b><small>GPU</small></div>
+        </div>
+        <p id="summary" class="note"></p>
+      </section>
+      <section><h2>Threads</h2><div id="cores"></div></section>
+    </div>
+    <div class="col">
+      <section><h2>Machine</h2><dl id="specs"></dl></section>
+      <section><h2>Core check</h2>
+        <div class="row">
+          <label><input type="checkbox" id="use-camera"> Include camera</label>
+          <button id="btn-smoke">Run smoke check</button>
+          <span id="counts" class="note"></span>
+        </div>
+        <pre id="log">Ready.</pre>
+      </section>
+      <section><h2>Core events</h2><dl id="events"></dl></section>
+    </div>
+    <div class="col">
+      <section><h2>Thermals</h2><dl id="temps"></dl></section>
+      <section><h2>Power and network</h2><dl id="power"></dl></section>
+      <section><h2>Top memory use</h2><dl id="top"></dl></section>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
