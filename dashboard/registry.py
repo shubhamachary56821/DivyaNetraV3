@@ -36,6 +36,7 @@ class Registry:
         self._db.executescript(SCHEMA)
         path.chmod(0o600)  # face data is private
         self._gallery = None
+        self.listener = None  # called as (kind, detail, person)
 
     def add_person(self, name, code, role, vectors) -> int:
         with self._lock, self._db:
@@ -97,6 +98,9 @@ class Registry:
         with self._lock, self._db:
             self._db.execute("INSERT INTO events(ts,kind,person_id,detail) VALUES(?,?,?,?)",
                              (time.time(), kind, person_id, detail))
+        if self.listener:
+            person = next((p for p in self.people() if p["id"] == person_id), None)
+            self.listener(kind, detail, person)
 
     def recent_events(self, limit=12) -> list[list]:
         with self._lock:

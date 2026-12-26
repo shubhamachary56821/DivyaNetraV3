@@ -8,6 +8,7 @@ from pathlib import Path
 
 import webview
 
+from notify import Telegram
 from registry import Registry
 from telemetry import Telemetry
 from vision import Engine
@@ -89,6 +90,8 @@ class Bridge:
         self._busy = threading.Lock()
         self._registry = Registry(PEOPLE_DB)
         self._engine = Engine(MODEL_DIR, self._registry)
+        self._telegram = Telegram(ROOT / ".env")
+        self._registry.listener = self._telegram.event
         self._feed = CameraFeed(self._engine)
         self._telemetry = Telemetry(ROOT)
         self._telemetry_lock = threading.Lock()
@@ -110,7 +113,10 @@ class Bridge:
         return {"frame": self._feed.frame, "message": self._feed.message}
 
     def set_toggle(self, name: str, on: bool) -> None:
-        self._engine.set_toggle(str(name), on is True)
+        if name == "telegram":
+            self._telegram.set_enabled(on is True)
+        else:
+            self._engine.set_toggle(str(name), on is True)
 
     def enroll(self, name: str, code: str, role: str, consent: bool) -> dict:
         if not self._feed.frame:
@@ -121,7 +127,10 @@ class Bridge:
         self._engine.cancel_enroll()
 
     def vision_state(self) -> dict:
-        return {**self._engine.state(), "events": self._registry.recent_events(),
+        state = self._engine.state()
+        state["toggles"]["telegram"] = self._telegram.enabled
+        return {**state, "telegram": self._telegram.status,
+                "events": self._registry.recent_events(),
                 "people": self._registry.people()}
 
     def delete_person(self, person_id: int) -> None:

@@ -132,7 +132,8 @@ async function refreshVision() {
   document.querySelectorAll("[data-toggle]").forEach((b) => {
     b.classList.toggle("on", s.toggles[b.dataset.toggle]);
   });
-  const active = Object.values(s.toggles).some(Boolean);
+  const active = ["faces", "recognise", "objects"].some((k) => s.toggles[k]);
+  $("tg-status").textContent = s.telegram;
   $("perf").textContent = s.error || (!active ? "All modules off"
     : cameraOn ? `Inference ${s.millis} ms` : "Start the camera to run modules");
   if (s.message) $("enroll-msg").textContent = s.message;
