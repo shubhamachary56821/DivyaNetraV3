@@ -163,15 +163,6 @@ $("btn-export").addEventListener("click", async () => {
   $("export-msg").textContent = "Saved: " + await api().export_attendance();
 });
 
-for (const name of ["vision", "system"]) {
-  $("tab-" + name).addEventListener("click", () => {
-    for (const other of ["vision", "system"]) {
-      $("view-" + other).hidden = other !== name;
-      $("tab-" + other).classList.toggle("on", other === name);
-    }
-  });
-}
-
 setInterval(() => { $("clock").textContent = new Date().toLocaleTimeString("en-GB"); }, 500);
 
 window.addEventListener("pywebviewready", async () => {

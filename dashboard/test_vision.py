@@ -48,6 +48,17 @@ class VisionTests(unittest.TestCase):
         tracker.update([], 0.5)
         self.assertEqual(tracker.update([], 3.0)[1], [first])
 
+    def test_one_arrival_per_visit(self):
+        pid = self.reg.add_person("Asha", "S1", "student", [unit(0)])
+        engine = Engine(self.folder, self.reg)
+        for now in (0.0, 10.0, 25.0):  # a new track each time
+            track = Tracker().update([(0, 0, 9, 9)], now)[0][0]
+            track.person = {"id": pid, "name": "Asha"}
+            engine._expire(now)
+            engine._arrive(track, now)
+        engine._expire(100.0)
+        self.assertEqual([e[1] for e in self.reg.recent_events()], ["LEFT", "ARRIVED"])
+
     def test_enrolment_needs_consent(self):
         engine = Engine(self.folder, self.reg)
         self.assertFalse(engine.enroll("A", "1", "student", False)["ok"])

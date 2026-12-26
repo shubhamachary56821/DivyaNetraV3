@@ -15,6 +15,7 @@ import numpy as np
 
 SAMPLES = 8
 ENROLL_TIMEOUT = 40
+PRESENCE_GAP = 30  # seconds unseen before a person counts as gone
 COCO = ("person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,"
         "fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,"
         "bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,"
@@ -147,6 +148,7 @@ class Engine:
         self._enroll = None
         self.enroll_message = ""
         self._unknown_at = 0.0
+        self._present: dict[int, list] = {}  # person id -> [name, last seen]
         self._thread = None
 
     def set_toggle(self, name: str, on: bool) -> None:
@@ -204,8 +206,7 @@ class Engine:
         self._thread, self._frame = None, None
         self.cancel_enroll()
         with self._lock:
-            for track in self._tracker.tracks:
-                self._left(track)
+            self._expire(float("inf"))
             self._tracker, self._faces, self._objects = Tracker(), [], []
 
     def _run(self) -> None:
@@ -281,15 +282,14 @@ class Engine:
         boxes = [tuple(int(v) for v in row[:4]) for row in rows]
         with self._lock:
             matched, expired = self._tracker.update(boxes, now)
-        for track in expired:
-            self._left(track)
+        if recognise:
+            self._expire(now)
         for track, row in zip(matched, rows):
             if recognise and now - track.last_check > (1.5 if track.status == "known" else 0.3):
                 track.last_check = now
                 self._vote(track, self.registry.match(self.models.embed(frame, row))[0], now)
-            if recognise and track.person and now - track.last_saved > 5:
-                track.last_saved = now
-                self.registry.seen(track.person["id"], now)
+            if recognise and track.person:
+                self._arrive(track, now)
         with self._lock:
             if self.toggles["faces"]:
                 self._faces = matched
@@ -301,6 +301,8 @@ class Engine:
             track.status = "known" if track.person else "checking"
             return
         if winner == 0:
+            if track.person and count < track.votes.maxlen:
+                return  # a turned head must not erase a confirmed identity
             if track.status != "unknown":
                 track.person, track.status = None, "unknown"
                 if now - self._unknown_at > 30:
@@ -308,20 +310,29 @@ class Engine:
                     self.registry.event("REVIEW", "Unregistered face in view")
         elif person and person["id"] == winner:
             if not track.person or track.person["id"] != winner:
-                self.registry.event("ARRIVED", person["name"], winner)
                 track.last_saved = 0.0
             track.person, track.status = person, "known"
 
-    def _left(self, track) -> None:
-        if track.person and self.registry:
-            try:
-                self.registry.event("LEFT", track.person["name"], track.person["id"])
-            except Exception:
-                pass  # the person may have been deleted
-        track.person = None
+    def _arrive(self, track, now) -> None:
+        with self._lock:
+            pid, name = track.person["id"], track.person["name"]
+            if pid not in self._present:
+                self.registry.event("ARRIVED", name, pid)
+            self._present[pid] = [name, now]
+            if now - track.last_saved > 5:
+                track.last_saved = now
+                self.registry.seen(pid, now)
+
+    def _expire(self, now) -> None:
+        with self._lock:
+            for pid, (name, last) in list(self._present.items()):
+                if now - last > PRESENCE_GAP:
+                    del self._present[pid]
+                    self.registry.event("LEFT", name, pid)
 
     def forget(self, person_id: int) -> None:
         with self._lock:
+            self._present.pop(person_id, None)
             for track in self._tracker.tracks:
                 if track.person and track.person["id"] == person_id:
                     track.person, track.status = None, "checking"

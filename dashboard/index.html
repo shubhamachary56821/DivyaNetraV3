@@ -9,11 +9,10 @@
 <body>
   <header>
     <div><h1>DIVYANETRA <span>V2</span></h1><p id="profile">LINKING...</p></div>
-    <nav><button id="tab-vision" class="on">Vision</button><button id="tab-system">System</button></nav>
     <div class="clock"><b id="clock">--:--:--</b><p id="uptime"></p></div>
   </header>
 
-  <main id="view-vision">
+  <main>
     <div class="col">
       <section><h2>Modules</h2>
         <div class="toggles">
@@ -33,6 +32,10 @@
         </form>
         <p id="enroll-msg" class="note"></p>
       </section>
+      <section><h2>Registered <em id="people-count"></em></h2><ul id="people"></ul>
+        <button id="btn-export">Export attendance</button>
+        <p id="export-msg" class="note"></p>
+      </section>
     </div>
     <div class="col">
       <section class="view"><h2>Optical feed <em id="cam-status">Camera off</em></h2>
@@ -40,18 +43,18 @@
         <button id="btn-camera">Start camera</button>
       </section>
       <section><h2>Activity log</h2><dl id="activity"></dl></section>
+      <section><h2>Core check</h2>
+        <div class="row">
+          <label><input type="checkbox" id="use-camera"> Include camera</label>
+          <button id="btn-smoke">Run smoke check</button>
+          <span id="counts" class="note"></span>
+        </div>
+        <pre id="log">Ready.</pre>
+      </section>
     </div>
     <div class="col">
       <section><h2>In view now</h2><dl id="present"></dl></section>
       <section><h2>Objects</h2><dl id="objects"></dl></section>
-      <section><h2>Registered <em id="people-count"></em></h2><ul id="people"></ul>
-        <button id="btn-export">Export attendance</button>
-        <p id="export-msg" class="note"></p>
-      </section>
-    </div>
-  </main>
-  <main id="view-system" hidden>
-    <div class="col">
       <section><h2>Core load</h2>
         <div class="gauges">
           <div class="gauge" id="g-cpu"><b>--</b><small>CPU</small></div>
@@ -62,20 +65,10 @@
         <p id="summary" class="note"></p>
       </section>
       <section><h2>Threads</h2><div id="cores"></div></section>
-    </div>
-    <div class="col">
-      <section><h2>Machine</h2><dl id="specs"></dl></section>
-      <section><h2>Core check</h2>
-        <div class="row">
-          <label><input type="checkbox" id="use-camera"> Include camera</label>
-          <button id="btn-smoke">Run smoke check</button>
-          <span id="counts" class="note"></span>
-        </div>
-        <pre id="log">Ready.</pre>
-      </section>
       <section><h2>Core events</h2><dl id="events"></dl></section>
     </div>
     <div class="col">
+      <section><h2>Machine</h2><dl id="specs"></dl></section>
       <section><h2>Thermals</h2><dl id="temps"></dl></section>
       <section><h2>Power and network</h2><dl id="power"></dl></section>
       <section><h2>Top memory use</h2><dl id="top"></dl></section>
