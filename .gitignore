@@ -31,3 +31,5 @@ setup/launcher/*.desktop
 *.pkl
 known_faces/
 snapshots/
+
+build-*/
