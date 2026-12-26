@@ -1,4 +1,4 @@
-# DivyaNetra V2
+# DivyaNetra V3
 
 Edge AI-based intelligent monitoring and decision support system.
 
