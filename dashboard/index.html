@@ -19,6 +19,7 @@
           <button data-toggle="faces">Face tracking</button>
           <button data-toggle="recognise">Recognition</button>
           <button data-toggle="objects">Object detection</button>
+          <button data-toggle="body">Body, head and hands</button>
           <button data-toggle="telegram">Telegram alerts</button>
         </div>
         <p id="perf" class="note">All modules off</p>
@@ -43,6 +44,19 @@
       <section class="view"><h2>Optical feed <em id="cam-status">Camera off</em></h2>
         <div class="screen"><img id="feed" alt="" hidden><div class="reticle"></div><p id="cam-idle">FEED OFFLINE</p></div>
         <button id="btn-camera">Start camera</button>
+      </section>
+      <section><h2>Tasks</h2>
+        <form id="assign">
+          <div class="pair">
+            <select id="t-student" required></select>
+            <input id="t-title" placeholder="Task title" maxlength="80" required autocomplete="off">
+            <input id="t-due" placeholder="Deadline YYYY-MM-DD" pattern="\d{4}-\d{2}-\d{2}" required autocomplete="off">
+            <input id="t-user" placeholder="Student's GitHub username" maxlength="40" autocomplete="off">
+          </div>
+          <button type="submit" id="t-go">Assign task and create repository</button>
+        </form>
+        <p id="task-msg" class="note"></p>
+        <ul id="tasks"></ul>
       </section>
       <section><h2>Activity log</h2><dl id="activity"></dl></section>
       <section><h2>Core check</h2>

@@ -8,8 +8,10 @@ from pathlib import Path
 
 import webview
 
+from github import GitHub
 from notify import Telegram
 from registry import Registry
+from tasks import Tasks
 from telemetry import Telemetry
 from vision import Engine
 
@@ -92,6 +94,7 @@ class Bridge:
         self._engine = Engine(MODEL_DIR, self._registry)
         self._telegram = Telegram(ROOT / ".env")
         self._registry.listener = self._telegram.event
+        self._tasks = Tasks(self._registry, GitHub(ROOT / ".env"), self._telegram)
         self._feed = CameraFeed(self._engine)
         self._telemetry = Telemetry(ROOT)
         self._telemetry_lock = threading.Lock()
@@ -131,7 +134,14 @@ class Bridge:
         state["toggles"]["telegram"] = self._telegram.enabled
         return {**state, "telegram": self._telegram.status,
                 "events": self._registry.recent_events(),
-                "people": self._registry.people()}
+                "people": self._registry.people(),
+                "tasks": self._registry.tasks()}
+
+    def assign_task(self, person_id: int, title: str, due: str, user: str) -> dict:
+        return self._tasks.assign(person_id, title, due, user)
+
+    def check_task(self, task_id: int) -> dict:
+        return self._tasks.check(task_id)
 
     def delete_person(self, person_id: int) -> None:
         self._engine.forget(int(person_id))

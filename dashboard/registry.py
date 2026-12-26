@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY, person_id INTEGER NOT 
   REFERENCES people(id) ON DELETE CASCADE, first_seen REAL, last_seen REAL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, ts REAL, kind TEXT,
   person_id INTEGER REFERENCES people(id) ON DELETE CASCADE, detail TEXT);
+CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL
+  REFERENCES people(id) ON DELETE CASCADE, title TEXT, due TEXT, repo TEXT, url TEXT,
+  gh_user TEXT, status TEXT DEFAULT 'pending', commits INTEGER DEFAULT 0);
 """
 
 
@@ -94,12 +97,35 @@ class Registry:
                 self._db.execute("INSERT INTO visits(person_id,first_seen,last_seen) VALUES(?,?,?)",
                                  (person_id, now, now))
 
+    def add_task(self, person_id, title, due, repo, url, gh_user) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO tasks(person_id,title,due,repo,url,gh_user) VALUES(?,?,?,?,?,?)",
+                (person_id, title, due, repo, url, gh_user))
+
+    def tasks(self) -> list[dict]:
+        keys = ("id", "person_id", "name", "title", "due", "repo", "url", "status", "commits")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT t.id,p.id,p.name,t.title,t.due,t.repo,t.url,t.status,t.commits "
+                "FROM tasks t JOIN people p ON p.id=t.person_id ORDER BY t.id DESC").fetchall()
+        return [dict(zip(keys, row)) for row in rows]
+
+    def update_task(self, task_id, status, commits) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE tasks SET status=?, commits=? WHERE id=?",
+                             (status, commits, task_id))
+
     def event(self, kind: str, detail: str, person_id=None) -> None:
         with self._lock, self._db:
             self._db.execute("INSERT INTO events(ts,kind,person_id,detail) VALUES(?,?,?,?)",
                              (time.time(), kind, person_id, detail))
         if self.listener:
             person = next((p for p in self.people() if p["id"] == person_id), None)
+            if person:
+                person["tasks"] = [t["title"] for t in self.tasks()
+                                   if t["person_id"] == person_id
+                                   and t["status"] in ("pending", "overdue")]
             self.listener(kind, detail, person)
 
     def recent_events(self, limit=12) -> list[list]:

@@ -32,3 +32,14 @@ Then open "DivyaNetra Dashboard". Errors go to data/dashboard/launcher.log.
 ## Jetson (not tested yet)
 Run ./setup/dashboard_setup.sh --check first and keep the output.
 Inference is CPU only; TensorRT is future work.
+
+## Body tracking
+The "Body, head and hands" button draws a skeleton, head and hands. While a face
+is hidden, the name stays on the head for up to 20 seconds. Posture (standing or
+sitting) needs the knees in view. It is an estimate, not proof of anything.
+
+## Tasks
+Assigning a task creates a private GitHub repository and invites the student.
+Needs GITHUB_TOKEN in .env (fine-grained: all repositories, Administration
+read and write, Contents read-only). "Check" counts the student's commits.
+Deleting a person removes the local task records, not the GitHub repositories.

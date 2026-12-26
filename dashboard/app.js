@@ -2,16 +2,20 @@ const $ = (id) => document.getElementById(id);
 const api = () => window.pywebview.api;
 let cameraOn = false;
 
-function rows(id, pairs) {
+function pairs(list) {
   const nodes = [];
-  for (const [key, value] of pairs.length ? pairs : [["status", "n/a"]]) {
+  for (const [key, value] of list) {
     const dt = document.createElement("dt");
     const dd = document.createElement("dd");
     dt.textContent = key;
     dd.textContent = value;
     nodes.push(dt, dd);
   }
-  $(id).replaceChildren(...nodes);
+  return nodes;
+}
+
+function rows(id, list) {
+  $(id).replaceChildren(...pairs(list.length ? list : [["status", "n/a"]]));
 }
 
 function gauge(id, value) {
@@ -126,21 +130,75 @@ function showPeople(people) {
   }));
 }
 
+function copyText(text) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  document.body.append(area);
+  area.select();
+  const ok = document.execCommand("copy");
+  area.remove();
+  $("task-msg").textContent = ok ? "Link copied." : "Select the link and copy it.";
+}
+
+function showStudents(people) {
+  const keep = $("t-student").value;
+  const students = people.filter((p) => p.role === "student");
+  $("t-student").replaceChildren(...students.map((p) => new Option(`${p.name} (${p.code})`, p.id)));
+  if (students.some((p) => String(p.id) === keep)) $("t-student").value = keep;
+}
+
+function showTasks(tasks) {
+  $("tasks").replaceChildren(...tasks.map((t) => {
+    const item = document.createElement("li");
+    const text = document.createElement("div");
+    const title = document.createElement("span");
+    const info = document.createElement("small");
+    const link = document.createElement("small");
+    title.textContent = `${t.name}: ${t.title}`;
+    info.textContent = `due ${t.due} | ${t.status} | ${t.commits} commit(s)`;
+    link.textContent = t.url;
+    text.append(title, info, link);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    for (const [label, action] of [
+      ["Copy link", () => copyText(t.url)],
+      ["Check", async () => {
+        $("task-msg").textContent = "Checking GitHub...";
+        $("task-msg").textContent = (await api().check_task(t.id)).message;
+        await refreshVision();
+      }]]) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.onclick = action;
+      actions.append(button);
+    }
+    item.append(text, actions);
+    return item;
+  }));
+}
+
+let taskKey = "";
 let peopleKey = "";
 async function refreshVision() {
   const s = await api().vision_state();
   document.querySelectorAll("[data-toggle]").forEach((b) => {
     b.classList.toggle("on", s.toggles[b.dataset.toggle]);
   });
-  const active = ["faces", "recognise", "objects"].some((k) => s.toggles[k]);
+  const active = ["faces", "recognise", "objects", "body"].some((k) => s.toggles[k]);
   $("tg-status").textContent = s.telegram;
   $("perf").textContent = s.error || (!active ? "All modules off"
     : cameraOn ? `Inference ${s.millis} ms` : "Start the camera to run modules");
   if (s.message) $("enroll-msg").textContent = s.message;
   rows("present", s.faces ? [...s.present, ...(s.unknown ? [["unregistered", s.unknown]] : []),
     ["faces", s.faces]] : [["faces", 0]]);
+  if (s.toggles.body) {
+    $("present").append(...pairs([["bodies", s.bodies], ["posture", s.postures.join(", ") || "n/a"],
+      ["hands up", s.hands_up]]));
+  }
   rows("objects", s.objects);
   rows("activity", s.events.map(([time, kind, detail]) => [`${time} ${kind}`, detail]));
+  const work = JSON.stringify([s.tasks, s.people]);
+  if (work !== taskKey) { taskKey = work; showStudents(s.people); showTasks(s.tasks); }
   const key = JSON.stringify([s.people, armed]);
   if (key !== peopleKey) { peopleKey = key; showPeople(s.people); }
 }
@@ -158,6 +216,20 @@ $("enroll").addEventListener("submit", async (event) => {
     $("p-role").value, $("p-consent").checked);
   $("enroll-msg").textContent = result.message;
   if (result.ok) $("p-consent").checked = false;
+});
+$("assign").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("t-go").disabled = true;
+  $("task-msg").textContent = "Creating repository...";
+  try {
+    const result = await api().assign_task(Number($("t-student").value), $("t-title").value,
+      $("t-due").value, $("t-user").value);
+    $("task-msg").textContent = result.message;
+    if (result.ok) { $("t-title").value = ""; $("t-user").value = ""; }
+    await refreshVision();
+  } finally {
+    $("t-go").disabled = false;
+  }
 });
 $("p-cancel").addEventListener("click", () => api().cancel_enroll());
 $("btn-export").addEventListener("click", async () => {

@@ -13,8 +13,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import body
+
 SAMPLES = 8
 ENROLL_TIMEOUT = 40
+HEAD_LIMIT = 20  # seconds a name may be held by the head alone
 PRESENCE_GAP = 30  # seconds unseen before a person counts as gone
 COCO = ("person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,"
         "fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,"
@@ -24,6 +27,13 @@ COCO = ("person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic lig
         "carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,"
         "tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,"
         "book,clock,vase,scissors,teddy bear,hair drier,toothbrush").split(",")
+
+
+def inside(box, person) -> float:
+    """Share of box that lies within the person box."""
+    w = min(box[0] + box[2], person[0] + person[2]) - max(box[0], person[0])
+    h = min(box[1] + box[3], person[1] + person[3]) - max(box[1], person[1])
+    return max(w, 0) * max(h, 0) / max(box[2] * box[3], 1)
 
 
 def iou(a, b) -> float:
@@ -44,6 +54,8 @@ class Track:
         self.status = "face"  # face | checking | known | unknown
         self.last_check = 0.0
         self.last_saved = 0.0
+        self.face_at = 0.0
+        self.anchor = None  # head position inside the person box
 
 
 class Tracker:
@@ -132,8 +144,12 @@ class Models:
 class Engine:
     def __init__(self, model_dir: Path, registry) -> None:
         self.model_dir, self.registry = model_dir, registry
-        self.toggles = {"faces": False, "recognise": False, "objects": False}
+        self.toggles = {"faces": False, "recognise": False, "objects": False, "body": False}
         self.models = None
+        self.pose = None
+        self._people: list[tuple] = []  # person boxes
+        self._bodies: list[np.ndarray] = []
+        self._posture: dict[int, list] = {}
         self.error = ""
         self.millis = 0
         self._lock = threading.RLock()
@@ -168,6 +184,8 @@ class Engine:
                     track.votes.clear()
             if not self.toggles["objects"]:
                 self._objects = []
+            if not self.toggles["body"]:
+                self._bodies, self._posture = [], {}
 
     def enroll(self, name, code, role, consent) -> dict:
         name, code = " ".join(str(name).split())[:40], str(code).strip()[:24]
@@ -208,6 +226,7 @@ class Engine:
         with self._lock:
             self._expire(float("inf"))
             self._tracker, self._faces, self._objects = Tracker(), [], []
+            self._people, self._bodies, self._posture = [], [], {}
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -235,13 +254,18 @@ class Engine:
         rows = self.models.faces(frame) if want["faces"] or enrolling else []
         if enrolling:
             self._collect(frame, rows, enrolling, now)
-        if want["faces"]:
-            self._follow(frame, rows, want["recognise"] and not enrolling, now)
-        if want["objects"] and now - self._objects_at > 0.7:
+        if (want["objects"] or want["body"]) and now - self._objects_at > 0.7:
             found = self.models.objects(frame)
             with self._lock:
+                self._objects_at = now
+                self._people = [o[0] for o in found if o[1] == "person"][:3]
                 if self.toggles["objects"]:
-                    self._objects, self._objects_at = found, now
+                    self._objects = found
+        heads = self._bodies_step(frame) if want["body"] else []
+        if want["faces"]:
+            self._follow(frame, rows, heads, want["recognise"] and not enrolling, now)
+        if want["body"]:
+            self._watch_posture(now)
         self._updated = now
         self.millis = int((time.perf_counter() - started) * 1000)
 
@@ -278,13 +302,79 @@ class Engine:
                 self.registry.event("REGISTERED", f"{job['name']} ({job['role']})", person)
                 self._enroll, self.enroll_message = None, f"Registered {job['name']}."
 
-    def _follow(self, frame, rows, recognise, now) -> None:
+    def _bodies_step(self, frame) -> list:
+        if self.pose is None:
+            self.pose = body.Pose(self.model_dir)
+        bodies = [p for p in (self.pose.run(frame, box) for box in self._people)
+                  if p is not None]
+        with self._lock:
+            if self.toggles["body"]:
+                self._bodies = bodies
+        return [h for h in (body.head_box(p) for p in bodies) if h]
+
+    def _watch_posture(self, now) -> None:
+        """Log stand, sit and raised hand for recognised people."""
+        with self._lock:
+            for points in self._bodies:
+                head = body.head_box(points)
+                track = next((t for t in self._tracker.tracks if head and t.person
+                              and t.missed_since is None and iou(t.box, head) > 0.15), None)
+                if not track:
+                    continue
+                pid, name = track.person["id"], track.person["name"]
+                seen = (body.posture(points), body.hand_raised(points))
+                state = self._posture.setdefault(pid, [seen, 0, "unknown", False])
+                state[1] = state[1] + 1 if seen == state[0] else 1
+                state[0] = seen
+                if state[1] < 4:
+                    continue  # must be steady before it counts
+                pose_now, raised = seen
+                if pose_now != "unknown" and pose_now != state[2]:
+                    if state[2] != "unknown":
+                        kind = "STOOD UP" if pose_now == "standing" else "SAT DOWN"
+                        self.registry.event(kind, name, pid)
+                    state[2] = pose_now
+                if raised and not state[3]:
+                    self.registry.event("HAND UP", name, pid)
+                state[3] = raised
+
+    def _follow(self, frame, rows, heads, recognise, now) -> None:
         boxes = [tuple(int(v) for v in row[:4]) for row in rows]
         with self._lock:
+            people = list(self._people) if self.toggles["body"] else []
+            faces = len(boxes)
+            # A head may continue an existing face track, never start a new one.
+            for head in heads:
+                if any(iou(head, box) > 0.15 for box in boxes):
+                    continue
+                if any(iou(head, t.box) >= 0.25 and now - t.face_at < HEAD_LIMIT
+                       for t in self._tracker.tracks):
+                    boxes.append(head)
+            # No face and no pose head: place the head from the person box.
+            for t in self._tracker.tracks:
+                if not t.anchor or now - t.face_at >= HEAD_LIMIT:
+                    continue
+                if any(iou(t.box, box) > 0.15 for box in boxes):
+                    continue
+                rx, ry, rw, rh = t.anchor
+                for px, py, pw, ph in people:
+                    guess = (int(px + rx * pw), int(py + ry * ph), int(rw * pw), int(rh * ph))
+                    if iou(guess, t.box) >= 0.25:
+                        boxes.append(guess)
+                        break
             matched, expired = self._tracker.update(boxes, now)
         if recognise:
             self._expire(now)
+        for track in matched[faces:]:
+            if recognise and track.person:
+                self._arrive(track, now)
         for track, row in zip(matched, rows):
+            track.face_at = now
+            for px, py, pw, ph in people:
+                if inside(track.box, (px, py, pw, ph)) > 0.8:
+                    track.anchor = ((track.box[0] - px) / pw, (track.box[1] - py) / ph,
+                                    track.box[2] / pw, track.box[3] / ph)
+                    break
             if recognise and now - track.last_check > (1.5 if track.status == "known" else 0.3):
                 track.last_check = now
                 self._vote(track, self.registry.match(self.models.embed(frame, row))[0], now)
@@ -343,13 +433,16 @@ class Engine:
         if time.time() - self._updated > 2:
             return  # never show stale boxes
         with self._lock:
-            faces = [(t.box, t.status, t.person, t.id) for t in self._faces
+            faces = [(t.box, t.status, t.person, t.id, t.face_at < self._updated) for t in self._faces
                      if t.missed_since is None]
             objects = list(self._objects)
+            bodies = list(self._bodies)
+        for points in bodies:
+            body.draw(image, points)
         for (x, y, w, h), label, score in objects:
             cv2.rectangle(image, (x, y), (x + w, y + h), (255, 180, 60), 1)
             self._label(image, f"{label} {score:.0%}", x, y + h + 14, (255, 180, 60))
-        for (x, y, w, h), status, person, track_id in faces:
+        for (x, y, w, h), status, person, track_id, head_only in faces:
             colour = {"known": (90, 230, 90), "unknown": (40, 160, 255)}.get(status, (255, 232, 79))
             text = person["name"] if person else {"unknown": "Unregistered",
                                                   "checking": "Checking"}.get(status, "Face")
@@ -357,6 +450,8 @@ class Engine:
                 corner = (x + dx, y + dy)
                 cv2.line(image, corner, (x + dx + sx * w // 4, y + dy), colour, 2)
                 cv2.line(image, corner, (x + dx, y + dy + sy * h // 4), colour, 2)
+            if head_only:
+                text += " (head)"
             self._label(image, f"#{track_id} {text}", x, y - 6, colour)
 
     @staticmethod
@@ -373,6 +468,9 @@ class Engine:
                 "present": [[t.person["name"], t.person["role"]] for t in visible if t.person],
                 "faces": len(visible),
                 "unknown": sum(t.status == "unknown" for t in visible),
+                "bodies": len(self._bodies),
+                "postures": [body.posture(p) for p in self._bodies],
+                "hands_up": sum(body.hand_raised(p) for p in self._bodies),
                 "objects": sorted(Counter(o[1] for o in self._objects).items()),
                 "enrolling": self._enroll is not None,
                 "message": self.enroll_message,

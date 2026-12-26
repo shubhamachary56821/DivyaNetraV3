@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 
 TITLES = {"ARRIVED": "Arrived", "LEFT": "Left", "REVIEW": "Needs review",
+          "STOOD UP": "Stood up", "SAT DOWN": "Sat down", "HAND UP": "Hand raised",
           "REGISTERED": "Registered"}
 
 
@@ -31,6 +32,8 @@ def format_message(kind: str, detail: str, person: dict | None, now: float) -> s
     if person:
         lines += [f"Name: {person['name']}", f"ID: {person['code']}",
                   f"Role: {person['role']}"]
+        if person.get("tasks") and kind == "ARRIVED":
+            lines.append("Pending tasks: " + ", ".join(person["tasks"]))
     else:
         lines.append(detail)
     lines.append(time.strftime("Time: %d %b %Y, %H:%M:%S", time.localtime(now)))
@@ -65,6 +68,10 @@ class Telegram:
     def event(self, kind: str, detail: str, person: dict | None) -> None:
         if self.enabled and kind in TITLES:
             self._put(format_message(kind, detail, person, time.time()))
+
+    def send(self, text: str) -> None:
+        if self.enabled:
+            self._put(text)
 
     def _put(self, text: str) -> None:
         try:
