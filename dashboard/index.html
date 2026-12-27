@@ -44,10 +44,23 @@
     </div>
 
     <div class="col centre">
-      <section class="view" style="--g:5"><h2>Optical feed <em id="cam-status">Camera off</em></h2>
-        <div class="screen"><img id="feed" alt="" hidden><div class="reticle"></div><p id="cam-idle">FEED OFFLINE</p></div>
-        <button id="btn-camera">Start camera</button>
-      </section>
+      <div class="cams" id="cams">
+        <section class="view"><h2>Laptop camera <em id="cam-status">Camera off</em></h2>
+          <div class="screen"><img id="feed" alt="" hidden><div class="reticle"></div><p id="cam-idle">FEED OFFLINE</p></div>
+          <button id="btn-camera">Start camera</button>
+        </section>
+        <section class="view"><h2>Phone camera <em id="cam-b-status">Camera off</em></h2>
+          <div class="screen"><img id="feed-b" alt="" hidden><p id="cam-b-idle">OFFLINE</p></div>
+          <div class="bar">
+            <button id="btn-camera-b">Start phone</button>
+            <button data-toggle-b="faces">Faces</button>
+            <button data-toggle-b="recognise">Names</button>
+            <button data-toggle-b="objects">Objects</button>
+            <button data-toggle-b="body">Body</button>
+          </div>
+          <p id="b-info" class="note"></p>
+        </section>
+      </div>
       <div class="split">
         <section><h2>Tasks</h2><div class="body">
           <form id="assign">
@@ -121,23 +134,7 @@
         <pre id="log">Ready.</pre>
       </div></section>
     </div>
-  
-<section id="cam2-card" class="card wide">
-  <h2>Secondary Camera (Phone Wi-Fi)</h2>
-  <div class="actions" style="flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-    <input id="cam2-url" type="text" placeholder="http://user:pass@192.168.31.132:8080/video (optional if in .env)" style="flex:1;min-width:260px;" />
-    <select id="cam2-role">
-      <option value="door">Exit / Entry Door</option>
-      <option value="room">Whole Room</option>
-    </select>
-    <button id="btn-cam2-start" class="accent">Start Phone Cam</button>
-    <button id="btn-cam2-stop">Stop Phone Cam</button>
-  </div>
-  <div id="cam2-meta" class="subtitle" style="margin-bottom:8px;">Stopped</div>
-  <img id="cam2-feed" alt="Phone camera feed" style="max-width:100%;max-height:300px;border-radius:8px;display:none;" />
-</section>
-
-</main>
+  </main>
   <script src="app.js"></script>
 </body>
 </html>

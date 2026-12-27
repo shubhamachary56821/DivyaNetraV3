@@ -1,20 +1,16 @@
 from __future__ import annotations
 
-import base64
 import json
 import subprocess
 import threading
 from pathlib import Path
 
 import webview
-try:
-    from .camera2 import SecondaryCamera
-except ImportError:
-    from camera2 import SecondaryCamera
 
+from camera import CameraFeed, TaggedRegistry
 from esp32 import Esp32
 from github import GitHub
-from notify import Telegram
+from notify import Telegram, load_env
 from registry import Registry
 from tasks import Tasks
 from telemetry import Telemetry
@@ -41,60 +37,8 @@ def camera_index() -> int:
     return index
 
 
-class CameraFeed:
-    """Live preview held in memory only. Nothing is written to disk."""
-
-    def __init__(self, engine) -> None:
-        self._engine = engine
-        self._thread = None
-        self._stop = threading.Event()
-        self.frame = None
-        self.message = "Camera off"
-
-    def start(self) -> None:
-        if self._thread and self._thread.is_alive():
-            return
-        self._stop = threading.Event()
-        self.message = "Starting camera..."
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=3)
-        self._engine.reset()
-        self.frame = None
-        self.message = "Camera off"
-
-    def _run(self) -> None:
-        try:
-            import cv2
-        except ImportError:
-            self.message = "OpenCV is missing from dashboard/.venv"
-            return
-        capture = cv2.VideoCapture(camera_index(), cv2.CAP_V4L2)
-        try:
-            while not self._stop.is_set():
-                ok, image = capture.read()
-                if not ok:
-                    self.message = "No frame: camera busy or unavailable"
-                    break
-                self._engine.submit(image.copy())
-                self._engine.draw(image)
-                ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                if ok and not self._stop.is_set():
-                    self.frame = "data:image/jpeg;base64," + base64.b64encode(jpeg.tobytes()).decode()
-                    self.message = f"LIVE {image.shape[1]}x{image.shape[0]}"
-                self._stop.wait(0.05)
-        finally:
-            capture.release()
-            self.frame = None
-
-
 class Bridge:
     def __init__(self) -> None:
-        self.cam2 = SecondaryCamera()
         self._busy = threading.Lock()
         self._registry = Registry(PEOPLE_DB)
         self._engine = Engine(MODEL_DIR, self._registry)
@@ -102,7 +46,10 @@ class Bridge:
         self._registry.listener = self._telegram.event
         self._esp32 = Esp32(self._registry)
         self._tasks = Tasks(self._registry, GitHub(ROOT / ".env"), self._telegram)
-        self._feed = CameraFeed(self._engine)
+        self._feed = CameraFeed(self._engine, camera_index)
+        self._engine_b = Engine(MODEL_DIR, TaggedRegistry(self._registry, "phone"))
+        self._feed_b = CameraFeed(self._engine_b,
+                                  lambda: load_env(ROOT / ".env").get("CAMERA_B_URL") or None)
         self._telemetry = Telemetry(ROOT)
         self._telemetry_lock = threading.Lock()
 
@@ -121,6 +68,18 @@ class Bridge:
 
     def get_frame(self) -> dict:
         return {"frame": self._feed.frame, "message": self._feed.message}
+
+    def set_camera_b(self, on: bool) -> None:
+        if on is True:
+            self._feed_b.start()
+        else:
+            self._feed_b.stop()
+
+    def get_frame_b(self) -> dict:
+        return {"frame": self._feed_b.frame, "message": self._feed_b.message}
+
+    def set_toggle_b(self, name: str, on: bool) -> None:
+        self._engine_b.set_toggle(str(name), on is True)
 
     def set_toggle(self, name: str, on: bool) -> None:
         if name == "telegram":
@@ -142,7 +101,7 @@ class Bridge:
         state = self._engine.state()
         state["toggles"]["telegram"] = self._telegram.enabled
         state["toggles"]["esp32"] = self._esp32.enabled
-        return {**state, "telegram": self._telegram.status, "sensors": self._esp32.state(),
+        return {**state, "b": self._engine_b.state(), "telegram": self._telegram.status, "sensors": self._esp32.state(),
                 "events": self._registry.recent_events(),
                 "people": self._registry.people(),
                 "tasks": self._registry.tasks()}
@@ -158,6 +117,7 @@ class Bridge:
 
     def delete_person(self, person_id: int) -> str:
         warning = self._esp32.forget(int(person_id))  # before the links are removed
+        self._engine_b.forget(int(person_id))
         self._engine.forget(int(person_id))
         return warning
 
@@ -197,6 +157,7 @@ class Bridge:
 
     def _close(self) -> None:
         self._feed.stop()
+        self._feed_b.stop()
         self._esp32.set_enabled(False)
 
 
@@ -214,12 +175,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-    def start_camera2(self, url: str = "", role: str = "door") -> dict:
-        return self.cam2.start(url=url, role=role)
-
-    def stop_camera2(self) -> dict:
-        return self.cam2.stop()
-
-    def get_camera2_status(self) -> dict:
-        return self.cam2.status()

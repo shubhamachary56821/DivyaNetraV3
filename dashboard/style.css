@@ -47,6 +47,12 @@ h3 { margin: 8px 0 4px; font-size: 10px; letter-spacing: .2em; text-transform: u
 .reticle { position: absolute; height: 55%; aspect-ratio: 1; border-radius: 50%;
   border: 1px dashed rgba(79,232,255,.5); animation: spin 14s linear infinite; pointer-events: none; }
 .view button { flex: none; align-self: flex-start; }
+.cams { flex: 5 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) 190px;
+  grid-template-rows: minmax(0,1fr); gap: 8px; }
+.cams.two { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+.bar { display: flex; flex-wrap: wrap; gap: 4px; }
+.bar button { padding: 5px 7px; font-size: 10px; letter-spacing: .04em; }
+.view .note { margin: 4px 0 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .gauges { display: flex; justify-content: space-between; gap: 4px; }
@@ -109,6 +115,6 @@ select option { background: #04111b; color: var(--text); }
   body { overflow: auto; height: auto; }
   main { flex: none; grid-template-columns: repeat(2, minmax(0,1fr)); grid-template-rows: none; }
   section { flex: none; max-height: 70vh; }
-  .split { flex: none; }
+  .split, .cams { flex: none; }
   .screen { flex: none; aspect-ratio: 4/3; }
 }

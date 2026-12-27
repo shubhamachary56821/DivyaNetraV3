@@ -93,6 +93,55 @@ $("btn-camera").addEventListener("click", async () => {
   frameLoop();
 });
 
+let phoneOn = false;
+
+async function phoneLoop() {
+  while (phoneOn) {
+    const { frame, message } = await api().get_frame_b();
+    if (!phoneOn) break;
+    $("cam-b-status").textContent = message.startsWith("LIVE") ? "LIVE"
+      : message.startsWith("Starting") ? "connecting" : "error";
+    $("b-info").textContent = message.startsWith("LIVE") ? $("b-info").textContent : message;
+    $("feed-b").hidden = !frame;
+    $("cam-b-idle").hidden = !!frame;
+    if (frame) $("feed-b").src = frame;
+    if (!frame && !message.startsWith("Starting")) {  // could not start at all
+      await stopPhone();
+      $("b-info").textContent = message;
+      break;
+    }
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
+async function stopPhone() {
+  phoneOn = false;
+  $("btn-camera-b").textContent = "Start phone";
+  $("cams").classList.remove("two");
+  await api().set_camera_b(false);
+  $("feed-b").hidden = true;
+  $("cam-b-idle").hidden = false;
+  $("cam-b-status").textContent = "off";
+  $("b-info").textContent = "";
+}
+
+$("btn-camera-b").addEventListener("click", async () => {
+  if (phoneOn) return stopPhone();
+  phoneOn = true;
+  $("btn-camera-b").textContent = "Stop phone";
+  $("cams").classList.add("two");
+  $("b-info").textContent = "";
+  await api().set_camera_b(true);
+  phoneLoop();
+});
+
+document.querySelectorAll("[data-toggle-b]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    await api().set_toggle_b(button.dataset.toggleB, !button.classList.contains("on"));
+    await refreshVision();
+  });
+});
+
 $("btn-smoke").addEventListener("click", async () => {
   $("btn-smoke").disabled = $("btn-camera").disabled = true;
   try {
@@ -228,6 +277,15 @@ async function refreshVision() {
   }
   rows("objects", s.objects);
   showSensors(s);
+  const b = s.b;
+  document.querySelectorAll("[data-toggle-b]").forEach((button) => {
+    button.classList.toggle("on", b.toggles[button.dataset.toggleB]);
+  });
+  if (phoneOn && $("cam-b-status").textContent === "LIVE") {
+    const seen = [...b.present.map(([name]) => name), ...(b.unknown ? [`${b.unknown} unregistered`] : []),
+      ...b.objects.map(([name, count]) => `${count} ${name}`)];
+    $("b-info").textContent = b.error || (seen.length ? "In view: " + seen.join(", ") : "Nothing detected");
+  }
   rows("activity", s.events.map(([time, kind, detail]) => [`${time} ${kind}`, detail]));
   const work = JSON.stringify([s.tasks, s.people]);
   if (work !== taskKey) { taskKey = work; showStudents(s.people); showTasks(s.tasks); }
@@ -294,58 +352,3 @@ window.addEventListener("pywebviewready", async () => {
   };
   watch();
 });
-
-let cam2Timer = null;
-
-function renderCam2(st) {
-  if (!st) return;
-  const img = document.getElementById("cam2-feed");
-  const meta = document.getElementById("cam2-meta");
-  if (!img || !meta) return;
-  meta.textContent = st.error
-    ? `Error: ${st.error}`
-    : `${st.running ? "LIVE" : "STOPPED"} | role=${st.role || "door"} | ${st.dims || "0x0"} | age=${st.age_ms ?? -1}ms`;
-  if (st.frame_b64) {
-    img.src = "data:image/jpeg;base64," + st.frame_b64;
-    img.style.display = "block";
-  } else if (!st.running) {
-    img.style.display = "none";
-  }
-}
-
-function setCam2Polling(active) {
-  if (cam2Timer) {
-    clearInterval(cam2Timer);
-    cam2Timer = null;
-  }
-  if (active) {
-    cam2Timer = setInterval(async () => {
-      if (window.pywebview && window.pywebview.api && window.pywebview.api.get_camera2_status) {
-        renderCam2(await window.pywebview.api.get_camera2_status());
-      }
-    }, 300);
-  }
-}
-
-const btnCam2Start = document.getElementById("btn-cam2-start");
-const btnCam2Stop = document.getElementById("btn-cam2-stop");
-
-if (btnCam2Start) {
-  btnCam2Start.addEventListener("click", async () => {
-    const api = window.pywebview && window.pywebview.api;
-    if (!api || !api.start_camera2) return;
-    const url = (document.getElementById("cam2-url")?.value || "").trim();
-    const role = document.getElementById("cam2-role")?.value || "door";
-    renderCam2(await api.start_camera2(url, role));
-    setCam2Polling(true);
-  });
-}
-
-if (btnCam2Stop) {
-  btnCam2Stop.addEventListener("click", async () => {
-    setCam2Polling(false);
-    const api = window.pywebview && window.pywebview.api;
-    if (!api || !api.stop_camera2) return;
-    renderCam2(await api.stop_camera2());
-  });
-}

@@ -33,6 +33,8 @@ def format_message(kind: str, detail: str, person: dict | None, now: float) -> s
     if person:
         lines += [f"Name: {person['name']}", f"ID: {person['code']}",
                   f"Role: {person['role']}"]
+        if " @ " in detail:
+            lines.append("Camera: " + detail.rsplit(" @ ", 1)[1])
         if person.get("tasks") and kind == "ARRIVED":
             lines.append("Pending tasks: " + ", ".join(person["tasks"]))
     else:
