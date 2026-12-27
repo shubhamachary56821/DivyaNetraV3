@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 import body
+import liveness
 
 SAMPLES = 8
 ENROLL_TIMEOUT = 40
@@ -55,6 +56,9 @@ class Track:
         self.last_check = 0.0
         self.last_saved = 0.0
         self.face_at = 0.0
+        self.real = liveness.Verdict()
+        self.live_at = 0.0
+        self.reviewed = False
         self.anchor = None  # head position inside the person box
 
 
@@ -103,6 +107,7 @@ class Models:
             path("face_detection_yunet_2023mar.onnx"), "", (320, 320), 0.8, 0.3, 50)
         self.recognizer = cv2.FaceRecognizerSF.create(
             path("face_recognition_sface_2021dec.onnx"), "")
+        self.liveness = liveness.Liveness(folder)
         self.yolox = cv2.dnn.readNet(path("object_detection_yolox_2022nov.onnx"))
         grids, strides = [], []
         for stride in (8, 16, 32):
@@ -147,6 +152,8 @@ class Engine:
         self.toggles = {"faces": False, "recognise": False, "objects": False, "body": False}
         self.models = None
         self.pose = None
+        self._gate = liveness.PersonGate()
+        self._spoof_at = 0.0
         self._people: list[tuple] = []  # person boxes
         self._bodies: list[np.ndarray] = []
         self._posture: dict[int, list] = {}
@@ -227,6 +234,7 @@ class Engine:
             self._expire(float("inf"))
             self._tracker, self._faces, self._objects = Tracker(), [], []
             self._people, self._bodies, self._posture = [], [], {}
+            self._gate = liveness.PersonGate()
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -256,9 +264,17 @@ class Engine:
             self._collect(frame, rows, enrolling, now)
         if (want["objects"] or want["body"]) and now - self._objects_at > 0.7:
             found = self.models.objects(frame)
+            persons = [o for o in found if o[1] == "person"]
+            faces_now = rows if want["faces"] else self.models.faces(frame)
+            photos = [t.box for t in self._tracker.tracks if t.real.value is False]
+            faces_now = [f for f in faces_now
+                         if not any(iou(tuple(f[:4]), p) > 0.4 for p in photos)]
+            alive = self._gate.update(frame, [o[0] for o in persons], faces_now, now)
+            static = [o for o, ok in zip(persons, alive) if not ok]
+            found = [o if o not in static else (o[0], "static shape", o[2]) for o in found]
             with self._lock:
                 self._objects_at = now
-                self._people = [o[0] for o in found if o[1] == "person"][:3]
+                self._people = [o[0] for o, ok in zip(persons, alive) if ok][:3]
                 if self.toggles["objects"]:
                     self._objects = found
         heads = self._bodies_step(frame) if want["body"] else []
@@ -281,6 +297,9 @@ class Engine:
                 return
             if now < job["next"]:
                 return
+        if self.models.liveness.score(frame, rows[0]) < 0.5:
+            self.enroll_message = "This looks like a photo or screen. Use a real face, in good light."
+            return
         vector = self.models.embed(frame, rows[0])
         other, _ = self.registry.match(vector, threshold=0.5)
         with self._lock:
@@ -319,7 +338,7 @@ class Engine:
                 head = body.head_box(points)
                 track = next((t for t in self._tracker.tracks if head and t.person
                               and t.missed_since is None and iou(t.box, head) > 0.15), None)
-                if not track:
+                if not track or not track.real.value:
                     continue
                 pid, name = track.person["id"], track.person["name"]
                 seen = (body.posture(points), body.hand_raised(points))
@@ -366,7 +385,7 @@ class Engine:
         if recognise:
             self._expire(now)
         for track in matched[faces:]:
-            if recognise and track.person:
+            if recognise and track.person and track.real.value:
                 self._arrive(track, now)
         for track, row in zip(matched, rows):
             track.face_at = now
@@ -378,11 +397,23 @@ class Engine:
             if recognise and now - track.last_check > (1.5 if track.status == "known" else 0.3):
                 track.last_check = now
                 self._vote(track, self.registry.match(self.models.embed(frame, row))[0], now)
-            if recognise and track.person:
+            if row[2] >= liveness.MIN_FACE and now - track.live_at >= 0.3:
+                track.live_at = now
+                if track.real.add(self.models.liveness.score(frame, row)) is False:
+                    self._photo(track, now)
+            if recognise and track.person and track.real.value:
                 self._arrive(track, now)
         with self._lock:
             if self.toggles["faces"]:
                 self._faces = matched
+
+    def _photo(self, track, now) -> None:
+        if now - self._spoof_at < 30:
+            return
+        self._spoof_at = now
+        person = track.person
+        self.registry.event("SPOOF", person["name"] if person else "Unknown face",
+                            person["id"] if person else None)
 
     def _vote(self, track, person, now) -> None:
         track.votes.append(person["id"] if person else 0)
@@ -393,11 +424,12 @@ class Engine:
         if winner == 0:
             if track.person and count < track.votes.maxlen:
                 return  # a turned head must not erase a confirmed identity
-            if track.status != "unknown":
-                track.person, track.status = None, "unknown"
-                if now - self._unknown_at > 30:
-                    self._unknown_at = now
-                    self.registry.event("REVIEW", "Unregistered face in view")
+            track.person, track.status = None, "unknown"
+            # Wait for the photo check, unless the face is too small to check at all.
+            judged = track.real.value is True or not track.live_at
+            if judged and not track.reviewed and now - self._unknown_at > 30:
+                track.reviewed, self._unknown_at = True, now
+                self.registry.event("REVIEW", "Unregistered face in view")
         elif person and person["id"] == winner:
             if not track.person or track.person["id"] != winner:
                 track.last_saved = 0.0
@@ -433,19 +465,25 @@ class Engine:
         if time.time() - self._updated > 2:
             return  # never show stale boxes
         with self._lock:
-            faces = [(t.box, t.status, t.person, t.id, t.face_at < self._updated) for t in self._faces
+            faces = [(t.box, "photo" if t.real.value is False else t.status, t.person, t.id,
+                      t.face_at < self._updated, t.real.value) for t in self._faces
                      if t.missed_since is None]
             objects = list(self._objects)
             bodies = list(self._bodies)
         for points in bodies:
             body.draw(image, points)
         for (x, y, w, h), label, score in objects:
-            cv2.rectangle(image, (x, y), (x + w, y + h), (255, 180, 60), 1)
-            self._label(image, f"{label} {score:.0%}", x, y + h + 14, (255, 180, 60))
-        for (x, y, w, h), status, person, track_id, head_only in faces:
+            tint = (130, 130, 130) if label == "static shape" else (255, 180, 60)
+            cv2.rectangle(image, (x, y), (x + w, y + h), tint, 1)
+            self._label(image, f"{label} {score:.0%}", x, y + h - 6, tint)
+        for (x, y, w, h), status, person, track_id, head_only, real in faces:
             colour = {"known": (90, 230, 90), "unknown": (40, 160, 255)}.get(status, (255, 232, 79))
             text = person["name"] if person else {"unknown": "Unregistered",
                                                   "checking": "Checking"}.get(status, "Face")
+            if status == "photo":
+                colour, text = (60, 60, 255), "PHOTO/SCREEN" + (f" of {text}" if person else "")
+            elif real is None:
+                text += " ..."  # still checking that it is a real face
             for dx, dy, sx, sy in ((0, 0, 1, 1), (w, 0, -1, 1), (0, h, 1, -1), (w, h, -1, -1)):
                 corner = (x + dx, y + dy)
                 cv2.line(image, corner, (x + dx + sx * w // 4, y + dy), colour, 2)
@@ -465,13 +503,17 @@ class Engine:
             visible = [t for t in self._faces if t.missed_since is None]
             return {
                 "toggles": dict(self.toggles),
-                "present": [[t.person["name"], t.person["role"]] for t in visible if t.person],
-                "faces": len(visible),
-                "unknown": sum(t.status == "unknown" for t in visible),
+                "present": [[t.person["name"], t.person["role"]] for t in visible
+                            if t.person and t.real.value is not False],
+                "photos": sum(t.real.value is False for t in visible),
+                "faces": sum(t.real.value is not False for t in visible),
+                "unknown": sum(t.status == "unknown" and t.real.value is not False
+                               for t in visible),
                 "bodies": len(self._bodies),
                 "postures": [body.posture(p) for p in self._bodies],
                 "hands_up": sum(body.hand_raised(p) for p in self._bodies),
-                "objects": sorted(Counter(o[1] for o in self._objects).items()),
+                "objects": sorted(Counter(o[1] for o in self._objects
+                                          if o[1] != "static shape").items()),
                 "enrolling": self._enroll is not None,
                 "message": self.enroll_message,
                 "error": self.error,

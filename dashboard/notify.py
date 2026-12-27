@@ -13,7 +13,8 @@ from pathlib import Path
 TITLES = {"ARRIVED": "Arrived", "LEFT": "Left", "REVIEW": "Needs review",
           "ENTRY": "Entered the lab", "EXIT": "Left the lab",
           "STOOD UP": "Stood up", "SAT DOWN": "Sat down", "HAND UP": "Hand raised",
-          "REGISTERED": "Registered"}
+          "REGISTERED": "Registered",
+          "SPOOF": "Possible photo or screen"}
 
 
 def load_env(path: Path) -> dict:

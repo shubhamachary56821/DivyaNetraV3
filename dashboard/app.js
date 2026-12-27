@@ -270,7 +270,8 @@ async function refreshVision() {
     : cameraOn ? `Inference ${s.millis} ms` : "Start the camera to run modules");
   if (s.message) $("enroll-msg").textContent = s.message;
   rows("present", s.faces ? [...s.present, ...(s.unknown ? [["unregistered", s.unknown]] : []),
-    ["faces", s.faces]] : [["faces", 0]]);
+    ["faces", s.faces],
+    ...(s.photos ? [["photo or screen", s.photos]] : [])] : [["faces", 0]]);
   if (s.toggles.body) {
     $("present").append(...pairs([["bodies", s.bodies], ["posture", s.postures.join(", ") || "n/a"],
       ["hands up", s.hands_up]]));
@@ -283,6 +284,7 @@ async function refreshVision() {
   });
   if (phoneOn && $("cam-b-status").textContent === "LIVE") {
     const seen = [...b.present.map(([name]) => name), ...(b.unknown ? [`${b.unknown} unregistered`] : []),
+      ...(b.photos ? [`${b.photos} photo or screen`] : []),
       ...b.objects.map(([name, count]) => `${count} ${name}`)];
     $("b-info").textContent = b.error || (seen.length ? "In view: " + seen.join(", ") : "Nothing detected");
   }

@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 from pathlib import Path
 
 import webview
+
+# Keep a lost phone stream from filling the terminal. Set before OpenCV loads.
+os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
+os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "-8")
 
 from camera import CameraFeed, TaggedRegistry
 from esp32 import Esp32
