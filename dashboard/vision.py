@@ -1,7 +1,8 @@
 """Face detection, tracking, recognition, enrolment and object detection.
 
 Everything runs on the CPU with OpenCV DNN. No frame is written to disk.
-Recognition has no liveness check: a photo of a registered face can match.
+A face counts as present only after it turns (a flat photo cannot) and the
+anti-spoof model does not call it a photo. A replayed video could still pass.
 """
 from __future__ import annotations
 
@@ -118,9 +119,16 @@ class Models:
         self.grid, self.stride = np.concatenate(grids), np.concatenate(strides)
 
     def faces(self, image) -> np.ndarray:
-        self.detector.setInputSize((image.shape[1], image.shape[0]))
-        found = self.detector.detect(image)[1]
-        return found if found is not None else np.empty((0, 15), np.float32)
+        # Detect on a smaller copy: faster, and YuNet misses very large faces.
+        scale = min(1.0, 640 / image.shape[1])
+        small = image if scale == 1.0 else cv2.resize(image, None, fx=scale, fy=scale)
+        self.detector.setInputSize((small.shape[1], small.shape[0]))
+        found = self.detector.detect(small)[1]
+        if found is None:
+            return np.empty((0, 15), np.float32)
+        found = found.copy()
+        found[:, :14] /= scale  # back to full-size coordinates for the other models
+        return found
 
     def embed(self, image, face) -> np.ndarray:
         vector = self.recognizer.feature(self.recognizer.alignCrop(image, face)).flatten()
@@ -204,7 +212,8 @@ class Engine:
             return {"ok": False, "message": f"ID {code} is already registered."}
         with self._lock:
             self._enroll = {"name": name, "code": code, "role": role, "vectors": [],
-                            "next": 0.0, "deadline": time.time() + ENROLL_TIMEOUT}
+                            "next": 0.0, "deadline": time.time() + ENROLL_TIMEOUT,
+                            "turn": liveness.TurnCheck()}
             self.enroll_message = "Look at the camera, then turn your head slightly."
         return {"ok": True, "message": self.enroll_message}
 
@@ -295,9 +304,14 @@ class Engine:
             if len(rows) != 1 or rows[0][2] < 90:
                 self.enroll_message = "Need exactly one face, close to the camera."
                 return
+            turned = job["turn"].add(rows[0], now)
+            if len(job["vectors"]) == SAMPLES:
+                if turned:
+                    self._save(job)
+                return
             if now < job["next"]:
                 return
-        if self.models.liveness.score(frame, rows[0]) < 0.5:
+        if self.models.liveness.score(frame, rows[0]) <= 0.2:
             self.enroll_message = "This looks like a photo or screen. Use a real face, in good light."
             return
         vector = self.models.embed(frame, rows[0])
@@ -316,10 +330,16 @@ class Engine:
             job["next"] = now + 0.6
             self.enroll_message = f"Captured {len(job['vectors'])}/{SAMPLES}"
             if len(job["vectors"]) == SAMPLES:
-                person = self.registry.add_person(
-                    job["name"], job["code"], job["role"], job["vectors"])
-                self.registry.event("REGISTERED", f"{job['name']} ({job['role']})", person)
-                self._enroll, self.enroll_message = None, f"Registered {job['name']}."
+                if job["turn"].passed:
+                    self._save(job)
+                else:
+                    self.enroll_message = "Now slowly turn your head to one side."
+
+    def _save(self, job) -> None:
+        person = self.registry.add_person(
+            job["name"], job["code"], job["role"], job["vectors"])
+        self.registry.event("REGISTERED", f"{job['name']} ({job['role']})", person)
+        self._enroll, self.enroll_message = None, f"Registered {job['name']}."
 
     def _bodies_step(self, frame) -> list:
         if self.pose is None:
@@ -397,10 +417,13 @@ class Engine:
             if recognise and now - track.last_check > (1.5 if track.status == "known" else 0.3):
                 track.last_check = now
                 self._vote(track, self.registry.match(self.models.embed(frame, row))[0], now)
-            if row[2] >= liveness.MIN_FACE and now - track.live_at >= 0.3:
+            track.real.look(row, now)
+            if now - track.live_at >= 0.25:
                 track.live_at = now
-                if track.real.add(self.models.liveness.score(frame, row)) is False:
-                    self._photo(track, now)
+                track.real.hint = liveness.usable(frame, row)
+                if not track.real.hint:
+                    if track.real.add(self.models.liveness.score(frame, row)) is False:
+                        self._photo(track, now)
             if recognise and track.person and track.real.value:
                 self._arrive(track, now)
         with self._lock:
@@ -426,13 +449,15 @@ class Engine:
                 return  # a turned head must not erase a confirmed identity
             track.person, track.status = None, "unknown"
             # Wait for the photo check, unless the face is too small to check at all.
-            judged = track.real.value is True or not track.live_at
+            judged = track.real.value is not False and (track.real.judged or not track.live_at)
             if judged and not track.reviewed and now - self._unknown_at > 30:
                 track.reviewed, self._unknown_at = True, now
                 self.registry.event("REVIEW", "Unregistered face in view")
         elif person and person["id"] == winner:
             if not track.person or track.person["id"] != winner:
                 track.last_saved = 0.0
+                if track.person:  # a different person must prove themselves again
+                    track.real = liveness.Verdict()
             track.person, track.status = person, "known"
 
     def _arrive(self, track, now) -> None:
@@ -466,28 +491,33 @@ class Engine:
             return  # never show stale boxes
         with self._lock:
             faces = [(t.box, "photo" if t.real.value is False else t.status, t.person, t.id,
-                      t.face_at < self._updated, t.real.value) for t in self._faces
+                      t.face_at < self._updated, t.real.value,
+                      t.real.hint) for t in self._faces
                      if t.missed_since is None]
             objects = list(self._objects)
             bodies = list(self._bodies)
+        thick = max(2, image.shape[1] // 400)
         for points in bodies:
             body.draw(image, points)
         for (x, y, w, h), label, score in objects:
             tint = (130, 130, 130) if label == "static shape" else (255, 180, 60)
             cv2.rectangle(image, (x, y), (x + w, y + h), tint, 1)
             self._label(image, f"{label} {score:.0%}", x, y + h - 6, tint)
-        for (x, y, w, h), status, person, track_id, head_only, real in faces:
+        for (x, y, w, h), status, person, track_id, head_only, real, hint in faces:
             colour = {"known": (90, 230, 90), "unknown": (40, 160, 255)}.get(status, (255, 232, 79))
             text = person["name"] if person else {"unknown": "Unregistered",
                                                   "checking": "Checking"}.get(status, "Face")
             if status == "photo":
                 colour, text = (60, 60, 255), "PHOTO/SCREEN" + (f" of {text}" if person else "")
             elif real is None:
-                text += " ..."  # still checking that it is a real face
+                colour = (40, 220, 255)
+                text += f": {hint}" if hint else ": turn your head"
+            else:
+                text += " - live"
             for dx, dy, sx, sy in ((0, 0, 1, 1), (w, 0, -1, 1), (0, h, 1, -1), (w, h, -1, -1)):
                 corner = (x + dx, y + dy)
-                cv2.line(image, corner, (x + dx + sx * w // 4, y + dy), colour, 2)
-                cv2.line(image, corner, (x + dx, y + dy + sy * h // 4), colour, 2)
+                cv2.line(image, corner, (x + dx + sx * w // 4, y + dy), colour, thick)
+                cv2.line(image, corner, (x + dx, y + dy + sy * h // 4), colour, thick)
             if head_only:
                 text += " (head)"
             self._label(image, f"#{track_id} {text}", x, y - 6, colour)
@@ -495,15 +525,17 @@ class Engine:
     @staticmethod
     def _label(image, text, x, y, colour) -> None:
         text = text.encode("ascii", "replace").decode()
-        cv2.putText(image, text, (max(x, 0), max(y, 12)), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.5, colour, 1, cv2.LINE_AA)
+        size = max(0.5, image.shape[1] / 1600)
+        cv2.putText(image, text, (max(x, 0), max(y, int(24 * size))), cv2.FONT_HERSHEY_SIMPLEX,
+                    size, colour, 2 if size > 0.6 else 1, cv2.LINE_AA)
 
     def state(self) -> dict:
         with self._lock:
             visible = [t for t in self._faces if t.missed_since is None]
             return {
                 "toggles": dict(self.toggles),
-                "present": [[t.person["name"], t.person["role"]] for t in visible
+                "present": [[t.person["name"], t.person["role"] if t.real.value
+                             else "turn head to verify"] for t in visible
                             if t.person and t.real.value is not False],
                 "photos": sum(t.real.value is False for t in visible),
                 "faces": sum(t.real.value is not False for t in visible),

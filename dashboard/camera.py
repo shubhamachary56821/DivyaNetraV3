@@ -5,7 +5,7 @@ import base64
 import threading
 import time
 
-NETWORK_WIDTH = 960  # phone frames are shrunk to save CPU
+NETWORK_WIDTH = 1280  # larger phone frames are shrunk to save CPU
 
 
 class TaggedRegistry:
@@ -51,7 +51,12 @@ class CameraFeed:
     @staticmethod
     def _open(cv2, source):
         if isinstance(source, int):
-            return cv2.VideoCapture(source, cv2.CAP_V4L2)
+            capture = cv2.VideoCapture(source, cv2.CAP_V4L2)
+            # Ask for HD; a camera that cannot do it keeps its own size.
+            capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+            return capture
         return cv2.VideoCapture(source, cv2.CAP_FFMPEG,
                                 [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000,
                                  cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000])
@@ -92,7 +97,7 @@ class CameraFeed:
                     image = cv2.resize(image, None, fx=scale, fy=scale)
                 self._engine.submit(image.copy())
                 self._engine.draw(image)
-                ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 82])
                 if ok and not stop.is_set():
                     self.frame = "data:image/jpeg;base64," + base64.b64encode(jpeg.tobytes()).decode()
                     self.message = f"LIVE {image.shape[1]}x{image.shape[0]}"

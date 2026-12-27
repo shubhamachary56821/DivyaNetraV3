@@ -10,7 +10,7 @@ import numpy as np
 # MiniFASNet (Apache-2.0, github.com/minivision-ai/Silent-Face-Anti-Spoofing):
 # (file, how much of the surroundings each model looks at)
 MODELS = (("antispoof_27.onnx", 2.7), ("antispoof_40.onnx", 4.0))
-MIN_FACE = 48  # smaller faces carry too little detail to judge
+MIN_FACE = 80  # pixels; smaller faces carry too little detail to judge
 
 
 def crop(image, box, scale):
@@ -44,22 +44,97 @@ class Liveness:
         return total / len(self.nets)
 
 
-class Verdict:
-    """Combines several frames: True real, False photo, None not sure yet."""
+def usable(image, box):
+    """Why this frame cannot be judged, or "" if it can."""
+    x, y, w, h = (int(v) for v in box[:4])
+    if w < MIN_FACE:
+        return "come closer"
+    face = image[max(y, 0):y + h, max(x, 0):x + w]
+    if face.size == 0:
+        return "show your whole face"
+    gray = cv2.cvtColor(cv2.resize(face, (128, 128)), cv2.COLOR_BGR2GRAY)
+    if gray.mean() < 50:
+        return "too dark"
+    if gray.mean() > 210:
+        return "too bright"
+    if cv2.Laplacian(gray, cv2.CV_64F).var() < 15:
+        return "hold still"
+    return ""
+
+
+def turn_amount(face) -> float:
+    """How far the nose sits to one side of the eyes (YuNet landmarks)."""
+    right, left, nose = np.asarray(face[4:10], float).reshape(3, 2)
+    axis = left - right
+    return float(np.dot(nose - (left + right) / 2, axis) / (np.dot(axis, axis) + 1e-9))
+
+
+class TurnCheck:
+    """A head is solid: turning it moves the nose relative to the eyes. In a flat
+    photo it stays put, however the photo is held or tilted."""
+
+    NEEDED = 0.3  # change in turn_amount, roughly a 30 degree head turn
+    WINDOW = 6.0  # seconds in which the turn must happen
 
     def __init__(self) -> None:
-        self.scores: deque = deque(maxlen=6)
+        self.recent: deque = deque(maxlen=3)
+        self.history: deque = deque()  # (time, smoothed value)
+        self.passed = False
+
+    def add(self, face, now: float) -> bool:
+        if self.passed or face[2] < MIN_FACE:
+            return self.passed
+        if self.history and now - self.history[-1][0] > 1.5:
+            self.recent.clear()
+            self.history.clear()  # lost sight of the face: start again
+        self.recent.append(turn_amount(face))
+        if len(self.recent) < 3:
+            return False
+        self.history.append((now, sorted(self.recent)[1]))  # median drops glitches
+        while now - self.history[0][0] > self.WINDOW:
+            self.history.popleft()
+        values = [v for _, v in self.history]
+        self.passed = max(values) - min(values) >= self.NEEDED
+        return self.passed
+
+
+class Verdict:
+    """True: a live face (it turned). False: the model is confident it is a photo
+    or screen. None: not proven either way.
+
+    The model alone cannot prove a face is real: on ordinary webcams real faces
+    and good photos get overlapping scores."""
+
+    def __init__(self) -> None:
+        self.scores: deque = deque(maxlen=10)
+        self.turn = TurnCheck()
         self.value = None
+        self.hint = ""  # why recent frames could not be judged
+
+    @property
+    def mean(self):
+        return sum(self.scores) / len(self.scores) if self.scores else None
+
+    @property
+    def judged(self) -> bool:
+        return len(self.scores) >= 6
+
+    def _decide(self):
+        if not self.judged:
+            self.value = None
+        elif self.mean <= (0.1 if self.turn.passed else 0.2):
+            self.value = False
+        else:
+            self.value = True if self.turn.passed else None
+        return self.value
 
     def add(self, score: float):
         self.scores.append(score)
-        if len(self.scores) >= 4:
-            mean = sum(self.scores) / len(self.scores)
-            if mean >= 0.65:
-                self.value = True
-            elif mean <= 0.4:
-                self.value = False
-        return self.value
+        return self._decide()
+
+    def look(self, face, now: float):
+        self.turn.add(face, now)
+        return self._decide()
 
 
 def _overlap(a, b) -> float:
