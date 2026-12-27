@@ -122,7 +122,8 @@ function showPeople(people) {
     button.onclick = async () => {
       if (armed !== p.id) { armed = p.id; button.textContent = "Confirm"; return; }
       armed = null;
-      await api().delete_person(p.id);
+      const warning = await api().delete_person(p.id);
+      if (warning) $("export-msg").textContent = warning;
       await refreshVision();
     };
     item.append(label, button);
@@ -140,7 +141,14 @@ function copyText(text) {
   $("task-msg").textContent = ok ? "Link copied." : "Select the link and copy it.";
 }
 
+function fill(id, people) {
+  const keep = $(id).value;
+  $(id).replaceChildren(...people.map((p) => new Option(`${p.name} (${p.code})`, p.id)));
+  if (people.some((p) => String(p.id) === keep)) $(id).value = keep;
+}
+
 function showStudents(people) {
+  fill("f-person", people);
   const keep = $("t-student").value;
   const students = people.filter((p) => p.role === "student");
   $("t-student").replaceChildren(...students.map((p) => new Option(`${p.name} (${p.code})`, p.id)));
@@ -177,6 +185,29 @@ function showTasks(tasks) {
   }));
 }
 
+function showSensors(s) {
+  const n = s.sensors;
+  const on = s.toggles.esp32;
+  const down = on && n.finger === true;
+  const ready = on && n.finger === false;
+  $("f-link").textContent = !on ? "off" : n.connected ? "connected" : "no board";
+  $("f-touch").className = "touch" + (down ? " down" : ready ? " ready" : "");
+  $("f-touch-text").textContent = !on ? "Turn on ESP32 sensors"
+    : down ? "Finger on sensor" : ready ? "No finger on sensor" : "Waiting for sensor";
+  $("f-result").textContent = on && n.scan ? n.scan[1] : "";
+  $("f-result").className = "result " + (on && n.scan ? n.scan[0] : "");
+  document.querySelectorAll("#f-steps li").forEach((li, i) => {
+    li.className = n.step === 4 || i + 1 < n.step ? "done" : i + 1 === n.step ? "now" : "";
+  });
+  $("f-msg").textContent = on ? n.message : "";
+  $("env-temp").textContent = n.temp_c === null ? "n/a" : `${n.temp_c} \u00b0C`;
+  $("env-hum").textContent = n.humidity === null ? "n/a" : `${n.humidity} %`;
+  rows("sensors", [["board", n.status], ...(n.climate_error ? [["DHT11", n.climate_error]] : [])]);
+  $("inside-count").textContent = n.inside.length;
+  rows("inside", n.inside.length ? n.inside : [["nobody", ""]]);
+  rows("scans", n.scans.length ? n.scans : [["no scans yet", ""]]);
+}
+
 let taskKey = "";
 let peopleKey = "";
 async function refreshVision() {
@@ -196,6 +227,7 @@ async function refreshVision() {
       ["hands up", s.hands_up]]));
   }
   rows("objects", s.objects);
+  showSensors(s);
   rows("activity", s.events.map(([time, kind, detail]) => [`${time} ${kind}`, detail]));
   const work = JSON.stringify([s.tasks, s.people]);
   if (work !== taskKey) { taskKey = work; showStudents(s.people); showTasks(s.tasks); }
@@ -231,6 +263,12 @@ $("assign").addEventListener("submit", async (event) => {
     $("t-go").disabled = false;
   }
 });
+$("finger").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const result = await api().add_fingerprint(Number($("f-person").value), $("f-consent").checked);
+  $("f-msg").textContent = result.message;
+  if (result.ok) $("f-consent").checked = false;
+});
 $("p-cancel").addEventListener("click", () => api().cancel_enroll());
 $("btn-export").addEventListener("click", async () => {
   $("export-msg").textContent = "Saved: " + await api().export_attendance();
@@ -256,3 +294,58 @@ window.addEventListener("pywebviewready", async () => {
   };
   watch();
 });
+
+let cam2Timer = null;
+
+function renderCam2(st) {
+  if (!st) return;
+  const img = document.getElementById("cam2-feed");
+  const meta = document.getElementById("cam2-meta");
+  if (!img || !meta) return;
+  meta.textContent = st.error
+    ? `Error: ${st.error}`
+    : `${st.running ? "LIVE" : "STOPPED"} | role=${st.role || "door"} | ${st.dims || "0x0"} | age=${st.age_ms ?? -1}ms`;
+  if (st.frame_b64) {
+    img.src = "data:image/jpeg;base64," + st.frame_b64;
+    img.style.display = "block";
+  } else if (!st.running) {
+    img.style.display = "none";
+  }
+}
+
+function setCam2Polling(active) {
+  if (cam2Timer) {
+    clearInterval(cam2Timer);
+    cam2Timer = null;
+  }
+  if (active) {
+    cam2Timer = setInterval(async () => {
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.get_camera2_status) {
+        renderCam2(await window.pywebview.api.get_camera2_status());
+      }
+    }, 300);
+  }
+}
+
+const btnCam2Start = document.getElementById("btn-cam2-start");
+const btnCam2Stop = document.getElementById("btn-cam2-stop");
+
+if (btnCam2Start) {
+  btnCam2Start.addEventListener("click", async () => {
+    const api = window.pywebview && window.pywebview.api;
+    if (!api || !api.start_camera2) return;
+    const url = (document.getElementById("cam2-url")?.value || "").trim();
+    const role = document.getElementById("cam2-role")?.value || "door";
+    renderCam2(await api.start_camera2(url, role));
+    setCam2Polling(true);
+  });
+}
+
+if (btnCam2Stop) {
+  btnCam2Stop.addEventListener("click", async () => {
+    setCam2Polling(false);
+    const api = window.pywebview && window.pywebview.api;
+    if (!api || !api.stop_camera2) return;
+    renderCam2(await api.stop_camera2());
+  });
+}

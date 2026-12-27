@@ -60,6 +60,7 @@ fi
 [ -x "$PY" ] || /usr/bin/python3 -m venv --system-site-packages dashboard/.venv || exit 4
 has_webview || "$PY" -m pip install "pywebview==6.2.1" || exit 4
 has_cv || "$PY" -m pip install "opencv-python-headless>=4.10,<5" || exit 4
+"$PY" -c "import serial" 2>/dev/null || "$PY" -m pip install "pyserial==3.5" || exit 4
 
 mkdir -p models
 for entry in "${MODELS[@]}"; do

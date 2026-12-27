@@ -7,7 +7,12 @@ import threading
 from pathlib import Path
 
 import webview
+try:
+    from .camera2 import SecondaryCamera
+except ImportError:
+    from camera2 import SecondaryCamera
 
+from esp32 import Esp32
 from github import GitHub
 from notify import Telegram
 from registry import Registry
@@ -89,11 +94,13 @@ class CameraFeed:
 
 class Bridge:
     def __init__(self) -> None:
+        self.cam2 = SecondaryCamera()
         self._busy = threading.Lock()
         self._registry = Registry(PEOPLE_DB)
         self._engine = Engine(MODEL_DIR, self._registry)
         self._telegram = Telegram(ROOT / ".env")
         self._registry.listener = self._telegram.event
+        self._esp32 = Esp32(self._registry)
         self._tasks = Tasks(self._registry, GitHub(ROOT / ".env"), self._telegram)
         self._feed = CameraFeed(self._engine)
         self._telemetry = Telemetry(ROOT)
@@ -118,6 +125,8 @@ class Bridge:
     def set_toggle(self, name: str, on: bool) -> None:
         if name == "telegram":
             self._telegram.set_enabled(on is True)
+        elif name == "esp32":
+            self._esp32.set_enabled(on is True)
         else:
             self._engine.set_toggle(str(name), on is True)
 
@@ -132,10 +141,14 @@ class Bridge:
     def vision_state(self) -> dict:
         state = self._engine.state()
         state["toggles"]["telegram"] = self._telegram.enabled
-        return {**state, "telegram": self._telegram.status,
+        state["toggles"]["esp32"] = self._esp32.enabled
+        return {**state, "telegram": self._telegram.status, "sensors": self._esp32.state(),
                 "events": self._registry.recent_events(),
                 "people": self._registry.people(),
                 "tasks": self._registry.tasks()}
+
+    def add_fingerprint(self, person_id: int, consent: bool) -> dict:
+        return self._esp32.enroll(person_id, consent)
 
     def assign_task(self, person_id: int, title: str, due: str, user: str) -> dict:
         return self._tasks.assign(person_id, title, due, user)
@@ -143,8 +156,10 @@ class Bridge:
     def check_task(self, task_id: int) -> dict:
         return self._tasks.check(task_id)
 
-    def delete_person(self, person_id: int) -> None:
+    def delete_person(self, person_id: int) -> str:
+        warning = self._esp32.forget(int(person_id))  # before the links are removed
         self._engine.forget(int(person_id))
+        return warning
 
     def export_attendance(self) -> str:
         return str(self._registry.export_visits(DATA_DIR))
@@ -182,13 +197,14 @@ class Bridge:
 
     def _close(self) -> None:
         self._feed.stop()
+        self._esp32.set_enabled(False)
 
 
 def main() -> None:
     bridge = Bridge()
     html_file = Path(__file__).resolve().parent / "index.html"
     webview.create_window("DivyaNetra V2", url=html_file.as_uri(), js_api=bridge,
-                          width=1280, height=800, min_size=(900, 600),
+                          width=1280, height=800, maximized=True, min_size=(900, 600),
                           background_color="#02070d")
     try:
         webview.start(debug=False)
@@ -198,3 +214,12 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+    def start_camera2(self, url: str = "", role: str = "door") -> dict:
+        return self.cam2.start(url=url, role=role)
+
+    def stop_camera2(self) -> dict:
+        return self.cam2.stop()
+
+    def get_camera2_status(self) -> dict:
+        return self.cam2.status()

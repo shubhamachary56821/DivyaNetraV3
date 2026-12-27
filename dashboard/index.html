@@ -8,24 +8,25 @@
 </head>
 <body>
   <header>
-    <div><h1>DIVYANETRA <span>V2</span></h1><p id="profile">LINKING...</p></div>
-    <div class="clock"><b id="clock">--:--:--</b><p id="uptime"></p></div>
+    <div class="brand"><h1>DIVYANETRA <span>V2</span></h1><p id="profile">LINKING...</p></div>
+    <div class="clock"><p id="uptime"></p><b id="clock">--:--:--</b></div>
   </header>
 
   <main>
-    <div class="col">
-      <section><h2>Modules</h2>
+    <div class="col left">
+      <section class="auto"><h2>Modules</h2><div class="body">
         <div class="toggles">
           <button data-toggle="faces">Face tracking</button>
           <button data-toggle="recognise">Recognition</button>
-          <button data-toggle="objects">Object detection</button>
-          <button data-toggle="body">Body, head and hands</button>
-          <button data-toggle="telegram">Telegram alerts</button>
+          <button data-toggle="objects">Objects</button>
+          <button data-toggle="body">Body and hands</button>
+          <button data-toggle="esp32">ESP32 sensors</button>
+          <button data-toggle="telegram">Telegram</button>
         </div>
         <p id="perf" class="note">All modules off</p>
         <p id="tg-status" class="note">Telegram off</p>
-      </section>
-      <section><h2>Register person</h2>
+      </div></section>
+      <section style="--g:5"><h2>Register face</h2><div class="body">
         <form id="enroll">
           <input id="p-name" placeholder="Full name" maxlength="40" required autocomplete="off">
           <input id="p-code" placeholder="Roll or staff ID" maxlength="24" required autocomplete="off">
@@ -34,62 +35,109 @@
           <div class="row"><button type="submit">Register</button><button type="button" id="p-cancel">Cancel</button></div>
         </form>
         <p id="enroll-msg" class="note"></p>
-      </section>
-      <section><h2>Registered <em id="people-count"></em></h2><ul id="people"></ul>
+      </div></section>
+      <section style="--g:4"><h2>Registered <em id="people-count"></em></h2><div class="body">
+        <ul id="people"></ul>
         <button id="btn-export">Export attendance</button>
         <p id="export-msg" class="note"></p>
-      </section>
+      </div></section>
     </div>
-    <div class="col">
-      <section class="view"><h2>Optical feed <em id="cam-status">Camera off</em></h2>
+
+    <div class="col centre">
+      <section class="view" style="--g:5"><h2>Optical feed <em id="cam-status">Camera off</em></h2>
         <div class="screen"><img id="feed" alt="" hidden><div class="reticle"></div><p id="cam-idle">FEED OFFLINE</p></div>
         <button id="btn-camera">Start camera</button>
       </section>
-      <section><h2>Tasks</h2>
-        <form id="assign">
-          <div class="pair">
-            <select id="t-student" required></select>
-            <input id="t-title" placeholder="Task title" maxlength="80" required autocomplete="off">
-            <input id="t-due" placeholder="Deadline YYYY-MM-DD" pattern="\d{4}-\d{2}-\d{2}" required autocomplete="off">
-            <input id="t-user" placeholder="Student's GitHub username" maxlength="40" autocomplete="off">
-          </div>
-          <button type="submit" id="t-go">Assign task and create repository</button>
-        </form>
-        <p id="task-msg" class="note"></p>
-        <ul id="tasks"></ul>
-      </section>
-      <section><h2>Activity log</h2><dl id="activity"></dl></section>
-      <section><h2>Core check</h2>
-        <div class="row">
-          <label><input type="checkbox" id="use-camera"> Include camera</label>
-          <button id="btn-smoke">Run smoke check</button>
-          <span id="counts" class="note"></span>
-        </div>
-        <pre id="log">Ready.</pre>
-      </section>
+      <div class="split">
+        <section><h2>Tasks</h2><div class="body">
+          <form id="assign">
+            <div class="pair">
+              <select id="t-student" required></select>
+              <input id="t-title" placeholder="Task title" maxlength="80" required autocomplete="off">
+              <input id="t-due" placeholder="Deadline YYYY-MM-DD" pattern="\d{4}-\d{2}-\d{2}" required autocomplete="off">
+              <input id="t-user" placeholder="GitHub username" maxlength="40" autocomplete="off">
+            </div>
+            <button type="submit" id="t-go">Assign task</button>
+          </form>
+          <p id="task-msg" class="note"></p>
+          <ul id="tasks"></ul>
+        </div></section>
+        <section><h2>Activity log</h2><div class="body"><dl id="activity"></dl></div></section>
+      </div>
     </div>
-    <div class="col">
-      <section><h2>In view now</h2><dl id="present"></dl></section>
-      <section><h2>Objects</h2><dl id="objects"></dl></section>
-      <section><h2>Core load</h2>
+
+    <div class="col access">
+      <section class="auto"><h2>Fingerprint live <em id="f-link">off</em></h2><div class="body">
+        <div id="f-touch" class="touch"><b id="f-touch-text">Sensor off</b></div>
+        <p id="f-result" class="result"></p>
+      </div></section>
+      <section style="--g:3"><h2>Register fingerprint</h2><div class="body">
+        <form id="finger">
+          <select id="f-person" required></select>
+          <label><input type="checkbox" id="f-consent" required> This person agrees to store their fingerprint on the sensor</label>
+          <button type="submit">Add fingerprint</button>
+        </form>
+        <ol id="f-steps"><li>Place finger</li><li>Lift finger</li><li>Place the same finger again</li><li>Saved</li></ol>
+        <p id="f-msg" class="note"></p>
+      </div></section>
+      <section class="auto"><h2>Environment</h2><div class="body">
+        <div class="readings">
+          <div><b id="env-temp">n/a</b><small>temperature</small></div>
+          <div><b id="env-hum">n/a</b><small>humidity</small></div>
+        </div>
+        <dl id="sensors"></dl>
+      </div></section>
+      <section style="--g:2"><h2>Inside the lab <em id="inside-count"></em></h2><div class="body"><dl id="inside"></dl></div></section>
+      <section style="--g:2"><h2>Recent scans</h2><div class="body"><dl id="scans"></dl></div></section>
+    </div>
+
+    <div class="col right">
+      <section style="--g:2"><h2>In view now</h2><div class="body">
+        <dl id="present"></dl>
+        <h3>Objects</h3><dl id="objects"></dl>
+      </div></section>
+      <section class="auto"><h2>Core load</h2><div class="body">
         <div class="gauges">
           <div class="gauge" id="g-cpu"><b>--</b><small>CPU</small></div>
           <div class="gauge" id="g-ram"><b>--</b><small>RAM</small></div>
           <div class="gauge" id="g-disk"><b>--</b><small>DISK</small></div>
           <div class="gauge" id="g-gpu"><b>--</b><small>GPU</small></div>
         </div>
+        <div id="cores"></div>
         <p id="summary" class="note"></p>
-      </section>
-      <section><h2>Threads</h2><div id="cores"></div></section>
-      <section><h2>Core events</h2><dl id="events"></dl></section>
+      </div></section>
+      <section style="--g:3"><h2>Machine</h2><div class="body"><dl id="specs"></dl></div></section>
+      <section style="--g:3"><h2>Thermals and power</h2><div class="body">
+        <dl id="temps"></dl><h3>Power and network</h3><dl id="power"></dl>
+      </div></section>
+      <section style="--g:2"><h2>Top memory use</h2><div class="body"><dl id="top"></dl></div></section>
+      <section style="--g:2"><h2>Core check</h2><div class="body">
+        <div class="row">
+          <label><input type="checkbox" id="use-camera"> Include camera</label>
+          <button id="btn-smoke">Run check</button>
+        </div>
+        <p id="counts" class="note"></p>
+        <dl id="events"></dl>
+        <pre id="log">Ready.</pre>
+      </div></section>
     </div>
-    <div class="col">
-      <section><h2>Machine</h2><dl id="specs"></dl></section>
-      <section><h2>Thermals</h2><dl id="temps"></dl></section>
-      <section><h2>Power and network</h2><dl id="power"></dl></section>
-      <section><h2>Top memory use</h2><dl id="top"></dl></section>
-    </div>
-  </main>
+  
+<section id="cam2-card" class="card wide">
+  <h2>Secondary Camera (Phone Wi-Fi)</h2>
+  <div class="actions" style="flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+    <input id="cam2-url" type="text" placeholder="http://user:pass@192.168.31.132:8080/video (optional if in .env)" style="flex:1;min-width:260px;" />
+    <select id="cam2-role">
+      <option value="door">Exit / Entry Door</option>
+      <option value="room">Whole Room</option>
+    </select>
+    <button id="btn-cam2-start" class="accent">Start Phone Cam</button>
+    <button id="btn-cam2-stop">Stop Phone Cam</button>
+  </div>
+  <div id="cam2-meta" class="subtitle" style="margin-bottom:8px;">Stopped</div>
+  <img id="cam2-feed" alt="Phone camera feed" style="max-width:100%;max-height:300px;border-radius:8px;display:none;" />
+</section>
+
+</main>
   <script src="app.js"></script>
 </body>
 </html>
